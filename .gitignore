@@ -5,3 +5,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+backup_tiket.sql
+neon_data.sql
+temp_event_routes.py
+settings.json
