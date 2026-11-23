@@ -1,4 +1,3 @@
-
 from sqlalchemy import (
     Column,
     Integer,
@@ -16,10 +15,10 @@ from sqlalchemy.sql import func
 
 from database import Base
 
-
 # =========================================================
 # USER
 # =========================================================
+
 
 class User(Base):
     __tablename__ = "users"
@@ -145,6 +144,7 @@ class User(Base):
 # =========================================================
 # EVENT
 # =========================================================
+
 
 class Event(Base):
     __tablename__ = "events"
@@ -324,6 +324,14 @@ class Event(Base):
         foreign_keys=[deleted_by],
     )
 
+    @property
+    def requester_name(self) -> str | None:
+        return self.creator.name if self.creator else None
+
+    @property
+    def reviewer_name(self) -> str | None:
+        return self.approval_reviewer.name if self.approval_reviewer else None
+
     # Relasi kelas tiket
     ticket_classes = relationship(
         "TicketClass",
@@ -356,6 +364,7 @@ class Event(Base):
 # =========================================================
 # TICKET CLASS
 # =========================================================
+
 
 class TicketClass(Base):
     __tablename__ = "ticket_classes"
@@ -425,6 +434,7 @@ class TicketClass(Base):
 # =========================================================
 # EVENT UPDATE REQUEST
 # =========================================================
+
 
 class EventUpdateRequest(Base):
     __tablename__ = "event_update_requests"
@@ -523,10 +533,19 @@ class EventUpdateRequest(Base):
         foreign_keys=[reviewed_by],
     )
 
+    @property
+    def requester_name(self) -> str | None:
+        return self.requested_by_user.name if self.requested_by_user else None
+
+    @property
+    def reviewer_name(self) -> str | None:
+        return self.reviewer.name if self.reviewer else None
+
 
 # =========================================================
 # EVENT DELETION REQUEST
 # =========================================================
+
 
 class EventDeletionRequest(Base):
     __tablename__ = "event_deletion_requests"
@@ -625,9 +644,19 @@ class EventDeletionRequest(Base):
         foreign_keys=[reviewed_by],
     )
 
+    @property
+    def requester_name(self) -> str | None:
+        return self.requested_by_user.name if self.requested_by_user else None
+
+    @property
+    def reviewer_name(self) -> str | None:
+        return self.reviewer.name if self.reviewer else None
+
+
 # =========================================================
 # ORDER
 # =========================================================
+
 
 class Order(Base):
     __tablename__ = "orders"
@@ -756,6 +785,7 @@ class Order(Base):
 # =========================================================
 # PAYMENT
 # =========================================================
+
 
 class Payment(Base):
     __tablename__ = "payments"
