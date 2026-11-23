@@ -1,7 +1,6 @@
-
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from pydantic import (
     BaseModel,
@@ -11,10 +10,10 @@ from pydantic import (
     model_validator,
 )
 
-
 # =========================================================
 # AUTHENTICATION
 # =========================================================
+
 
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
@@ -51,6 +50,7 @@ class AuthResponse(BaseModel):
 # =========================================================
 # ADMIN EVENT APPLICATION
 # =========================================================
+
 
 class AdminEventApplicationResponse(BaseModel):
     id: int | None = None
@@ -91,6 +91,7 @@ class AdminEventApplicationReview(BaseModel):
 # TICKET CLASS INPUT UNTUK PEMBUATAN EVENT
 # =========================================================
 
+
 class EventTicketClassCreate(BaseModel):
     name: str = Field(
         min_length=1,
@@ -124,6 +125,7 @@ class EventTicketClassCreate(BaseModel):
 # =========================================================
 # EVENT CREATE
 # =========================================================
+
 
 class EventCreate(BaseModel):
     title: str = Field(
@@ -183,13 +185,9 @@ class EventCreate(BaseModel):
         if self.end_date is not None:
 
             # Pastikan konsistensi timezone.
-            if (
-                (self.event_date.tzinfo is None)
-                != (self.end_date.tzinfo is None)
-            ):
+            if (self.event_date.tzinfo is None) != (self.end_date.tzinfo is None):
                 raise ValueError(
-                    "Timezone tanggal mulai dan selesai "
-                    "harus konsisten."
+                    "Timezone tanggal mulai dan selesai " "harus konsisten."
                 )
 
             if self.end_date < self.event_date:
@@ -203,14 +201,11 @@ class EventCreate(BaseModel):
 
         # Validasi nama kelas tiket agar tidak duplikat.
         normalized_names = [
-            ticket.name.strip().casefold()
-            for ticket in self.ticket_classes
+            ticket.name.strip().casefold() for ticket in self.ticket_classes
         ]
 
         if len(normalized_names) != len(set(normalized_names)):
-            raise ValueError(
-                "Nama kelas tiket tidak boleh duplikat."
-            )
+            raise ValueError("Nama kelas tiket tidak boleh duplikat.")
 
         return self
 
@@ -218,6 +213,7 @@ class EventCreate(BaseModel):
 # =========================================================
 # EVENT UPDATE
 # =========================================================
+
 
 class EventUpdate(BaseModel):
     title: str | None = Field(
@@ -252,7 +248,6 @@ class EventUpdate(BaseModel):
     event_date: datetime | None = None
     end_date: datetime | None = None
 
-
     image_url: str | None = Field(
         default=None,
         max_length=500,
@@ -260,17 +255,10 @@ class EventUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_event_dates(self):
-        if (
-            self.event_date is not None
-            and self.end_date is not None
-        ):
-            if (
-                (self.event_date.tzinfo is None)
-                != (self.end_date.tzinfo is None)
-            ):
+        if self.event_date is not None and self.end_date is not None:
+            if (self.event_date.tzinfo is None) != (self.end_date.tzinfo is None):
                 raise ValueError(
-                    "Timezone tanggal mulai dan selesai "
-                    "harus konsisten."
+                    "Timezone tanggal mulai dan selesai " "harus konsisten."
                 )
 
             if self.end_date < self.event_date:
@@ -285,6 +273,7 @@ class EventUpdate(BaseModel):
 # =========================================================
 # EVENT RESPONSE
 # =========================================================
+
 
 class EventResponse(BaseModel):
     id: int
@@ -306,12 +295,17 @@ class EventResponse(BaseModel):
 
     created_by: int
 
+    requester_name: Optional[str] = None
+
     # pending, approved, rejected
     approval_status: str = "approved"
 
     approval_reviewed_by: int | None = None
     approval_reviewed_at: datetime | None = None
     approval_rejection_reason: str | None = None
+
+    requester_name: Optional[str] = None
+    reviewer_name: Optional[str] = None
 
     is_cancelled: bool = False
     is_deleted: bool = False
@@ -324,6 +318,7 @@ class EventResponse(BaseModel):
 # =========================================================
 # EVENT APPROVAL
 # =========================================================
+
 
 class EventApprovalReview(BaseModel):
     status: Literal["approved", "rejected"]
@@ -345,9 +340,11 @@ class EventApprovalReview(BaseModel):
 
         return self
 
+
 # =========================================================
 # EVENT UPDATE REQUEST
 # =========================================================
+
 
 class EventUpdateRequestCreate(BaseModel):
     event: EventUpdate | None = None
@@ -361,9 +358,7 @@ class EventUpdateRequestCreate(BaseModel):
     @model_validator(mode="after")
     def validate_request_content(self):
         event_changes = (
-            self.event.model_dump(exclude_unset=True)
-            if self.event is not None
-            else {}
+            self.event.model_dump(exclude_unset=True) if self.event is not None else {}
         )
 
         if not event_changes and not self.ticket_classes:
@@ -375,47 +370,34 @@ class EventUpdateRequestCreate(BaseModel):
         for operation in self.ticket_classes:
 
             if not isinstance(operation, dict):
-                raise ValueError(
-                    "Format operasi kelas tiket tidak valid."
-                )
+                raise ValueError("Format operasi kelas tiket tidak valid.")
 
             action = operation.get("action")
             ticket_class_id = operation.get("ticket_class_id")
             data = operation.get("data")
 
             if action not in ["create", "update", "delete"]:
-                raise ValueError(
-                    "Operasi kelas tiket tidak valid."
-                )
+                raise ValueError("Operasi kelas tiket tidak valid.")
 
             # CREATE
             if action == "create":
 
                 if ticket_class_id is not None:
                     raise ValueError(
-                        "ticket_class_id untuk operasi create "
-                        "harus bernilai null."
+                        "ticket_class_id untuk operasi create " "harus bernilai null."
                     )
 
                 if not isinstance(data, dict):
-                    raise ValueError(
-                        "Data kelas tiket baru harus berupa object."
-                    )
+                    raise ValueError("Data kelas tiket baru harus berupa object.")
 
                 if not data.get("name"):
-                    raise ValueError(
-                        "Nama kelas tiket wajib diisi."
-                    )
+                    raise ValueError("Nama kelas tiket wajib diisi.")
 
                 if "price" not in data:
-                    raise ValueError(
-                        "Harga kelas tiket wajib diisi."
-                    )
+                    raise ValueError("Harga kelas tiket wajib diisi.")
 
                 if "available_tickets" not in data:
-                    raise ValueError(
-                        "Stok kelas tiket wajib diisi."
-                    )
+                    raise ValueError("Stok kelas tiket wajib diisi.")
 
             # UPDATE
             elif action == "update":
@@ -425,14 +407,10 @@ class EventUpdateRequestCreate(BaseModel):
                     or isinstance(ticket_class_id, bool)
                     or ticket_class_id <= 0
                 ):
-                    raise ValueError(
-                        "ID kelas tiket tidak valid."
-                    )
+                    raise ValueError("ID kelas tiket tidak valid.")
 
                 if not isinstance(data, dict) or not data:
-                    raise ValueError(
-                        "Data perubahan kelas tiket wajib diisi."
-                    )
+                    raise ValueError("Data perubahan kelas tiket wajib diisi.")
 
             # DELETE
             elif action == "delete":
@@ -442,16 +420,13 @@ class EventUpdateRequestCreate(BaseModel):
                     or isinstance(ticket_class_id, bool)
                     or ticket_class_id <= 0
                 ):
-                    raise ValueError(
-                        "ID kelas tiket tidak valid."
-                    )
+                    raise ValueError("ID kelas tiket tidak valid.")
 
                 # Operasi delete tidak membutuhkan data.
                 # Jika data dikirim, nilainya harus object kosong.
                 if data is not None and data != {}:
                     raise ValueError(
-                        "Operasi delete tidak membutuhkan "
-                        "data perubahan."
+                        "Operasi delete tidak membutuhkan " "data perubahan."
                     )
 
         return self
@@ -468,6 +443,8 @@ class EventUpdateRequestResponse(BaseModel):
 
     reviewed_by: int | None = None
     reviewed_at: datetime | None = None
+    requester_name: Optional[str] = None
+    reviewer_name: Optional[str] = None
     rejection_reason: str | None = None
 
     created_at: datetime
@@ -500,6 +477,7 @@ class EventUpdateRequestReview(BaseModel):
 # EVENT DELETION REQUEST
 # =========================================================
 
+
 class EventDeletionRequestCreate(BaseModel):
     reason: str | None = Field(
         default=None,
@@ -518,6 +496,8 @@ class EventDeletionRequestResponse(BaseModel):
 
     reviewed_by: int | None = None
     reviewed_at: datetime | None = None
+    requester_name: Optional[str] = None
+    reviewer_name: Optional[str] = None
     rejection_reason: str | None = None
 
     created_at: datetime
@@ -549,6 +529,7 @@ class EventDeletionRequestReview(BaseModel):
 # =========================================================
 # CREATE ADMIN EVENT ACCOUNT
 # =========================================================
+
 
 class AdminEventAccountCreate(BaseModel):
     name: str = Field(
