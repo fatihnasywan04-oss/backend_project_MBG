@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from sqlalchemy.orm import Session, joinedload
 
 from fastapi import (
     APIRouter,
@@ -15,7 +16,6 @@ from fastapi import (
 )
 from sqlalchemy import select, func
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from database import get_db
 from models import (
@@ -39,7 +39,6 @@ from schemas import (
     EventDeletionRequestReview,
 )
 from routes.auth_routes import get_current_user
-
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +92,7 @@ ALLOWED_TICKET_FIELDS = {
 # AUTHORIZATION
 # =========================================================
 
+
 def require_admin(
     current_user: User = Depends(get_current_user),
 ) -> User:
@@ -130,10 +130,7 @@ def ensure_event_owner(
     event: Event,
     current_user: User,
 ):
-    if (
-        current_user.role == "admin_event"
-        and event.created_by != current_user.id
-    ):
+    if current_user.role == "admin_event" and event.created_by != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Anda hanya dapat mengelola event milik sendiri.",
@@ -143,6 +140,7 @@ def ensure_event_owner(
 # =========================================================
 # VALIDASI INPUT EVENT
 # =========================================================
+
 
 def validate_event_data(data: dict):
     if "title" in data and data["title"] is not None:
@@ -172,20 +170,14 @@ def validate_event_data(data: dict):
                 detail="Lokasi event tidak boleh kosong.",
             )
 
-    if (
-        "instagram_username" in data
-        and data["instagram_username"] is not None
-    ):
+    if "instagram_username" in data and data["instagram_username"] is not None:
         username = str(data["instagram_username"]).strip()
         username = username.removeprefix("@").strip()
 
         if not username:
             data["instagram_username"] = None
 
-        elif (
-            len(username) > 30
-            or not re.fullmatch(r"[A-Za-z0-9._]+", username)
-        ):
+        elif len(username) > 30 or not re.fullmatch(r"[A-Za-z0-9._]+", username):
             raise HTTPException(
                 status_code=422,
                 detail=(
@@ -215,10 +207,7 @@ def validate_event_data(data: dict):
 
         data["price"] = price
 
-    if (
-        "available_tickets" in data
-        and data["available_tickets"] is not None
-    ):
+    if "available_tickets" in data and data["available_tickets"] is not None:
         try:
             raw_stock = data["available_tickets"]
 
@@ -261,9 +250,7 @@ def parse_datetime_value(value):
 
     if isinstance(value, str):
         try:
-            return datetime.fromisoformat(
-                value.replace("Z", "+00:00")
-            )
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
             raise HTTPException(
                 status_code=422,
@@ -299,15 +286,11 @@ def validate_event_dates(
     )
 
     if new_start is not None and new_end is not None:
-        if (
-            (new_start.tzinfo is None)
-            != (new_end.tzinfo is None)
-        ):
+        if (new_start.tzinfo is None) != (new_end.tzinfo is None):
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    "Format timezone tanggal mulai dan selesai "
-                    "harus konsisten."
+                    "Format timezone tanggal mulai dan selesai " "harus konsisten."
                 ),
             )
 
@@ -331,6 +314,7 @@ def validate_event_dates(
 # EVENT DAN KELAS TIKET DISIMPAN DALAM SATU TRANSAKSI
 # =========================================================
 
+
 @router.post(
     "/",
     response_model=EventResponse,
@@ -343,14 +327,9 @@ def create_event(
 ):
     try:
         # Pisahkan data event dan kelas tiket.
-        event_data = data.model_dump(
-            exclude={"ticket_classes"}
-        )
+        event_data = data.model_dump(exclude={"ticket_classes"})
 
-        ticket_classes_data = [
-            item.model_dump()
-            for item in data.ticket_classes
-        ]
+        ticket_classes_data = [item.model_dump() for item in data.ticket_classes]
 
         # Validasi data event.
         event_data = validate_event_data(event_data)
@@ -360,15 +339,11 @@ def create_event(
         end_date = event_data.get("end_date")
 
         if end_date is not None:
-            if (
-                (start_date.tzinfo is None)
-                != (end_date.tzinfo is None)
-            ):
+            if (start_date.tzinfo is None) != (end_date.tzinfo is None):
                 raise HTTPException(
                     status_code=422,
                     detail=(
-                        "Format timezone tanggal mulai dan "
-                        "selesai harus konsisten."
+                        "Format timezone tanggal mulai dan " "selesai harus konsisten."
                     ),
                 )
 
@@ -389,9 +364,7 @@ def create_event(
         used_names = set()
 
         for ticket_data in ticket_classes_data:
-            ticket_data = validate_ticket_class_data(
-                dict(ticket_data)
-            )
+            ticket_data = validate_ticket_class_data(dict(ticket_data))
 
             required_fields = {
                 "name",
@@ -403,8 +376,7 @@ def create_event(
                 raise HTTPException(
                     status_code=422,
                     detail=(
-                        "Nama, harga, dan stok wajib diisi "
-                        "untuk setiap kelas tiket."
+                        "Nama, harga, dan stok wajib diisi " "untuk setiap kelas tiket."
                     ),
                 )
 
@@ -413,39 +385,28 @@ def create_event(
             if normalized_name in used_names:
                 raise HTTPException(
                     status_code=422,
-                    detail=(
-                        "Nama kelas tiket tidak boleh sama "
-                        "dalam satu event."
-                    ),
+                    detail=("Nama kelas tiket tidak boleh sama " "dalam satu event."),
                 )
 
             used_names.add(normalized_name)
             validated_ticket_classes.append(ticket_data)
 
         # Admin Event wajib membuat minimal satu kelas tiket.
-        if (
-            current_user.role == "admin_event"
-            and not validated_ticket_classes
-        ):
+        if current_user.role == "admin_event" and not validated_ticket_classes:
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    "Admin Event wajib menambahkan "
-                    "minimal satu kelas tiket."
-                ),
+                detail=("Admin Event wajib menambahkan " "minimal satu kelas tiket."),
             )
 
         # Jika kelas tiket tersedia, harga dan stok event
         # mengikuti data seluruh kelas tiket.
         if validated_ticket_classes:
             event_data["price"] = min(
-                item["price"]
-                for item in validated_ticket_classes
+                item["price"] for item in validated_ticket_classes
             )
 
             event_data["available_tickets"] = sum(
-                item["available_tickets"]
-                for item in validated_ticket_classes
+                item["available_tickets"] for item in validated_ticket_classes
             )
 
         # -------------------------------------------------
@@ -477,9 +438,7 @@ def create_event(
             description=event_data["description"],
             location=event_data["location"],
             category=event_data.get("category"),
-            instagram_username=event_data.get(
-                "instagram_username"
-            ),
+            instagram_username=event_data.get("instagram_username"),
             event_date=start_date,
             end_date=end_date,
             price=event_data["price"],
@@ -511,6 +470,10 @@ def create_event(
             )
 
             db.add(ticket_class)
+            # flush agar ensure_unique_ticket_class_name pada iterasi
+            # berikutnya dapat mendeteksi nama duplikat dalam batch
+            # yang sama sebelum commit.
+            db.flush()
 
         # Satu commit untuk event dan seluruh kelas tiket.
         db.commit()
@@ -545,10 +508,12 @@ def create_event(
             detail="Gagal menyimpan event ke database.",
         )
 
+
 # =========================================================
 # UPDATE EVENT
 # PUT /events/{event_id}
 # =========================================================
+
 
 @router.put("/{event_id}")
 def update_event(
@@ -600,9 +565,7 @@ def update_event(
                 detail="Tidak ada perubahan yang dikirim.",
             )
 
-        unknown_fields = (
-            set(update_data.keys()) - ALLOWED_EVENT_FIELDS
-        )
+        unknown_fields = set(update_data.keys()) - ALLOWED_EVENT_FIELDS
 
         if unknown_fields:
             raise HTTPException(
@@ -700,7 +663,9 @@ def update_event(
                 "category": event.category,
                 "image_url": event.image_url,
                 "instagram_username": event.instagram_username,
-                "event_date": event.event_date.isoformat() if event.event_date else None,
+                "event_date": (
+                    event.event_date.isoformat() if event.event_date else None
+                ),
                 "end_date": event.end_date.isoformat() if event.end_date else None,
             },
         }
@@ -728,6 +693,7 @@ def update_event(
 # POST /events/{event_id}/review
 # =========================================================
 
+
 @router.post("/{event_id}/review")
 def review_event(
     event_id: int,
@@ -736,11 +702,7 @@ def review_event(
     current_admin: User = Depends(require_admin),
 ):
     try:
-        event = db.scalar(
-            select(Event)
-            .where(Event.id == event_id)
-            .with_for_update()
-        )
+        event = db.scalar(select(Event).where(Event.id == event_id).with_for_update())
 
         if event is None:
             raise HTTPException(
@@ -759,9 +721,7 @@ def review_event(
         event.approval_reviewed_at = datetime.now(timezone.utc)
 
         if data.status == "rejected":
-            event.approval_rejection_reason = (
-                data.rejection_reason.strip()
-            )
+            event.approval_rejection_reason = data.rejection_reason.strip()
         else:
             event.approval_rejection_reason = None
 
@@ -799,34 +759,41 @@ def review_event(
 # VALIDASI STOK EVENT
 # =========================================================
 
+
 def get_minimum_event_stock(
     db: Session,
     event_id: int,
 ) -> int:
-    sold_quantity = db.scalar(
-        select(
-            func.coalesce(
-                func.sum(Order.quantity),
-                0,
+    sold_quantity = (
+        db.scalar(
+            select(
+                func.coalesce(
+                    func.sum(Order.quantity),
+                    0,
+                )
+            ).where(
+                Order.event_id == event_id,
+                Order.status == "paid",
             )
-        ).where(
-            Order.event_id == event_id,
-            Order.status == "paid",
         )
-    ) or 0
+        or 0
+    )
 
-    reserved_quantity = db.scalar(
-        select(
-            func.coalesce(
-                func.sum(Order.quantity),
-                0,
+    reserved_quantity = (
+        db.scalar(
+            select(
+                func.coalesce(
+                    func.sum(Order.quantity),
+                    0,
+                )
+            ).where(
+                Order.event_id == event_id,
+                Order.status == "pending",
+                Order.stock_reserved.is_(True),
             )
-        ).where(
-            Order.event_id == event_id,
-            Order.status == "pending",
-            Order.stock_reserved.is_(True),
         )
-    ) or 0
+        or 0
+    )
 
     return int(sold_quantity + reserved_quantity)
 
@@ -856,30 +823,36 @@ def get_minimum_ticket_class_stock(
     db: Session,
     ticket_class_id: int,
 ) -> int:
-    sold_quantity = db.scalar(
-        select(
-            func.coalesce(
-                func.sum(Order.quantity),
-                0,
+    sold_quantity = (
+        db.scalar(
+            select(
+                func.coalesce(
+                    func.sum(Order.quantity),
+                    0,
+                )
+            ).where(
+                Order.ticket_class_id == ticket_class_id,
+                Order.status == "paid",
             )
-        ).where(
-            Order.ticket_class_id == ticket_class_id,
-            Order.status == "paid",
         )
-    ) or 0
+        or 0
+    )
 
-    reserved_quantity = db.scalar(
-        select(
-            func.coalesce(
-                func.sum(Order.quantity),
-                0,
+    reserved_quantity = (
+        db.scalar(
+            select(
+                func.coalesce(
+                    func.sum(Order.quantity),
+                    0,
+                )
+            ).where(
+                Order.ticket_class_id == ticket_class_id,
+                Order.status == "pending",
+                Order.stock_reserved.is_(True),
             )
-        ).where(
-            Order.ticket_class_id == ticket_class_id,
-            Order.status == "pending",
-            Order.stock_reserved.is_(True),
         )
-    ) or 0
+        or 0
+    )
 
     return int(sold_quantity + reserved_quantity)
 
@@ -908,6 +881,7 @@ def validate_ticket_class_stock(
 # =========================================================
 # HELPER KELAS TIKET UNTUK APPROVAL
 # =========================================================
+
 
 def validate_ticket_class_data(data: dict):
     unknown_fields = set(data.keys()) - ALLOWED_TICKET_FIELDS
@@ -954,10 +928,7 @@ def validate_ticket_class_data(data: dict):
         if not price.is_finite() or price < 0:
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    "Harga kelas tiket tidak boleh negatif "
-                    "atau tidak valid."
-                ),
+                detail=("Harga kelas tiket tidak boleh negatif " "atau tidak valid."),
             )
 
         data["price"] = price
@@ -1003,9 +974,7 @@ def ensure_unique_ticket_class_name(
     )
 
     if exclude_id is not None:
-        query = query.where(
-            TicketClass.id != exclude_id
-        )
+        query = query.where(TicketClass.id != exclude_id)
 
     existing = db.scalar(query)
 
@@ -1014,6 +983,33 @@ def ensure_unique_ticket_class_name(
             status_code=status.HTTP_409_CONFLICT,
             detail="Nama kelas tiket sudah digunakan pada event ini.",
         )
+
+
+def sync_event_ticket_aggregates(
+    db: Session,
+    event: Event,
+):
+    """
+    Menyinkronkan event.price (harga minimum) dan
+    event.available_tickets (total stok) berdasarkan
+    seluruh TicketClass yang dimiliki event tersebut.
+
+    Harus dipanggil setelah db.flush() agar perubahan
+    TicketClass yang belum di-commit sudah terlihat.
+    """
+    db.flush()
+
+    result = db.execute(
+        select(
+            func.min(TicketClass.price),
+            func.sum(TicketClass.stock),
+        ).where(TicketClass.event_id == event.id)
+    ).one()
+
+    min_price, total_stock = result
+
+    event.price = Decimal(str(min_price)) if min_price is not None else Decimal("0")
+    event.available_tickets = int(total_stock) if total_stock is not None else 0
 
 
 def apply_ticket_class_changes(
@@ -1055,9 +1051,7 @@ def apply_ticket_class_changes(
                     detail="Data kelas tiket baru tidak valid.",
                 )
 
-            ticket_data = validate_ticket_class_data(
-                dict(ticket_data)
-            )
+            ticket_data = validate_ticket_class_data(dict(ticket_data))
 
             required_fields = {
                 "name",
@@ -1069,8 +1063,7 @@ def apply_ticket_class_changes(
                 raise HTTPException(
                     status_code=422,
                     detail=(
-                        "Nama, harga, dan stok wajib diisi "
-                        "untuk kelas tiket baru."
+                        "Nama, harga, dan stok wajib diisi " "untuk kelas tiket baru."
                     ),
                 )
 
@@ -1088,11 +1081,13 @@ def apply_ticket_class_changes(
             )
 
             db.add(ticket_class)
+            # flush agar ensure_unique_ticket_class_name pada iterasi
+            # berikutnya dapat mendeteksi nama duplikat dalam batch
+            # yang sama sebelum commit.
+            db.flush()
 
         else:
-            ticket_class_id = operation.get(
-                "ticket_class_id"
-            )
+            ticket_class_id = operation.get("ticket_class_id")
 
             if ticket_class_id is None:
                 raise HTTPException(
@@ -1124,9 +1119,7 @@ def apply_ticket_class_changes(
                         detail="Data perubahan kelas tiket tidak valid.",
                     )
 
-                ticket_data = validate_ticket_class_data(
-                    dict(ticket_data)
-                )
+                ticket_data = validate_ticket_class_data(dict(ticket_data))
 
                 if not ticket_data:
                     raise HTTPException(
@@ -1158,9 +1151,7 @@ def apply_ticket_class_changes(
             elif action == "delete":
                 existing_order = db.scalar(
                     select(Order.id)
-                    .where(
-                        Order.ticket_class_id == ticket_class.id
-                    )
+                    .where(Order.ticket_class_id == ticket_class.id)
                     .limit(1)
                 )
 
@@ -1182,6 +1173,7 @@ def apply_ticket_class_changes(
 # UPLOAD GAMBAR EVENT
 # POST /events/upload-image
 # =========================================================
+
 
 @router.post("/upload-image")
 async def upload_event_image(
@@ -1237,9 +1229,7 @@ async def upload_event_image(
         raise
 
     except OSError:
-        logger.exception(
-            "Gagal menyimpan poster event."
-        )
+        logger.exception("Gagal menyimpan poster event.")
 
         destination.unlink(missing_ok=True)
 
@@ -1256,6 +1246,7 @@ async def upload_event_image(
 # GET SEMUA EVENT PUBLIK
 # GET /events/
 # =========================================================
+
 
 @router.get(
     "/",
@@ -1278,9 +1269,7 @@ def get_events(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal mengambil daftar event."
-        )
+        logger.exception("Gagal mengambil daftar event.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1293,6 +1282,7 @@ def get_events(
 # GET /events/my
 # =========================================================
 
+
 @router.get(
     "/my",
     response_model=list[EventResponse],
@@ -1302,18 +1292,12 @@ def get_my_events(
     current_user: User = Depends(require_event_admin),
 ):
     try:
-        query = select(Event).where(
-            Event.is_deleted.is_(False)
-        )
+        query = select(Event).where(Event.is_deleted.is_(False))
 
         if current_user.role == "admin_event":
-            query = query.where(
-                Event.created_by == current_user.id
-            )
+            query = query.where(Event.created_by == current_user.id)
 
-        return db.scalars(
-            query.order_by(Event.created_at.desc())
-        ).all()
+        return db.scalars(query.order_by(Event.created_at.desc())).all()
 
     except SQLAlchemyError:
         db.rollback()
@@ -1334,6 +1318,7 @@ def get_my_events(
 # GET /events/admin/pending
 # =========================================================
 
+
 @router.get(
     "/admin/pending",
     response_model=list[EventResponse],
@@ -1345,6 +1330,10 @@ def get_pending_events(
     try:
         return db.scalars(
             select(Event)
+            .options(
+                joinedload(Event.creator),
+                joinedload(Event.approval_reviewer),
+            )
             .where(
                 Event.approval_status == "pending",
                 Event.is_deleted.is_(False),
@@ -1355,9 +1344,7 @@ def get_pending_events(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal mengambil event pending."
-        )
+        logger.exception("Gagal mengambil event pending.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1369,6 +1356,7 @@ def get_pending_events(
 # REVIEW EVENT BARU
 # POST /events/admin/{event_id}/review
 # =========================================================
+
 
 @router.post("/admin/{event_id}/review")
 def review_new_event(
@@ -1400,18 +1388,20 @@ def review_new_event(
             )
 
         # Pastikan event pending memiliki minimal satu kelas tiket.
-        ticket_class_count = db.scalar(
-            select(func.count(TicketClass.id)).where(
-                TicketClass.event_id == event.id
+        ticket_class_count = (
+            db.scalar(
+                select(func.count(TicketClass.id)).where(
+                    TicketClass.event_id == event.id
+                )
             )
-        ) or 0
+            or 0
+        )
 
         if ticket_class_count < 1:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "Event tidak dapat disetujui karena "
-                    "belum memiliki kelas tiket."
+                    "Event tidak dapat disetujui karena " "belum memiliki kelas tiket."
                 ),
             )
 
@@ -1420,9 +1410,7 @@ def review_new_event(
         event.approval_reviewed_at = datetime.now(timezone.utc)
 
         event.approval_rejection_reason = (
-            data.rejection_reason.strip()
-            if data.status == "rejected"
-            else None
+            data.rejection_reason.strip() if data.status == "rejected" else None
         )
 
         db.commit()
@@ -1472,6 +1460,7 @@ def review_new_event(
 # GET /events/admin/update-requests
 # =========================================================
 
+
 @router.get(
     "/admin/update-requests",
     response_model=list[EventUpdateRequestResponse],
@@ -1483,24 +1472,29 @@ def get_event_update_requests(
     try:
         return db.scalars(
             select(EventUpdateRequest)
+            .options(
+                joinedload(EventUpdateRequest.requested_by_user),
+                joinedload(EventUpdateRequest.reviewer),
+            )
             .order_by(EventUpdateRequest.created_at.desc())
         ).all()
 
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal mengambil pengajuan perubahan event."
-        )
+        logger.exception("Gagal mengambil pengajuan perubahan event.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Daftar pengajuan perubahan gagal dimuat.",
         )
         # =========================================================
+
+
 # REVIEW UPDATE REQUEST
 # POST /events/admin/update-requests/{request_id}/review
 # =========================================================
+
 
 @router.post(
     "/admin/update-requests/{request_id}/review",
@@ -1531,9 +1525,7 @@ def review_event_update_request(
             )
 
         event = db.scalar(
-            select(Event)
-            .where(Event.id == request.event_id)
-            .with_for_update()
+            select(Event).where(Event.id == request.event_id).with_for_update()
         )
 
         if event is None or event.is_deleted:
@@ -1586,26 +1578,17 @@ def review_event_update_request(
                     detail="Data perubahan event tidak valid.",
                 )
 
-            unknown_fields = (
-                set(event_changes.keys()) - ALLOWED_EVENT_FIELDS
-            )
+            unknown_fields = set(event_changes.keys()) - ALLOWED_EVENT_FIELDS
 
             if unknown_fields:
                 raise HTTPException(
                     status_code=422,
-                    detail=(
-                        "Pengajuan berisi field event "
-                        "yang tidak diizinkan."
-                    ),
+                    detail=("Pengajuan berisi field event " "yang tidak diizinkan."),
                 )
 
-            event_changes = normalize_event_dates(
-                dict(event_changes)
-            )
+            event_changes = normalize_event_dates(dict(event_changes))
 
-            event_changes = validate_event_data(
-                event_changes
-            )
+            event_changes = validate_event_data(event_changes)
 
             validate_event_dates(
                 event_changes,
@@ -1615,15 +1598,19 @@ def review_event_update_request(
             for key, value in event_changes.items():
                 setattr(event, key, value)
 
+            # Terapkan seluruh operasi kelas tiket melalui helper
+            # apply_ticket_class_changes (menggantikan blok inline
+            # yang duplikat di atas). Setelah semua operasi selesai,
+            # sinkronkan agregat event.price dan event.available_tickets.
+            apply_ticket_class_changes(db, event, ticket_operations)
+            sync_event_ticket_aggregates(db, event)
 
         request.status = data.status
         request.reviewed_by = current_admin.id
         request.reviewed_at = datetime.now(timezone.utc)
 
         request.rejection_reason = (
-            data.rejection_reason.strip()
-            if data.status == "rejected"
-            else None
+            data.rejection_reason.strip() if data.status == "rejected" else None
         )
 
         db.commit()
@@ -1660,6 +1647,7 @@ def review_event_update_request(
 # AJUKAN PENGHAPUSAN EVENT
 # DELETE /events/{event_id}
 # =========================================================
+
 
 @router.delete("/{event_id}")
 def request_event_deletion(
@@ -1725,20 +1713,13 @@ def request_event_deletion(
         if existing_request:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "Pengajuan penghapusan event masih "
-                    "menunggu persetujuan."
-                ),
+                detail=("Pengajuan penghapusan event masih " "menunggu persetujuan."),
             )
 
         request = EventDeletionRequest(
             event_id=event.id,
             requested_by=current_user.id,
-            reason=(
-                data.reason.strip()
-                if data and data.reason
-                else None
-            ),
+            reason=(data.reason.strip() if data and data.reason else None),
             status="pending",
         )
 
@@ -1771,6 +1752,7 @@ def request_event_deletion(
 # GET /events/admin/deletion-requests
 # =========================================================
 
+
 @router.get(
     "/admin/deletion-requests",
     response_model=list[EventDeletionRequestResponse],
@@ -1782,15 +1764,17 @@ def get_event_deletion_requests(
     try:
         return db.scalars(
             select(EventDeletionRequest)
+            .options(
+                joinedload(EventDeletionRequest.requested_by_user),
+                joinedload(EventDeletionRequest.reviewer),
+            )
             .order_by(EventDeletionRequest.created_at.desc())
         ).all()
 
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal mengambil pengajuan penghapusan event."
-        )
+        logger.exception("Gagal mengambil pengajuan penghapusan event.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1802,6 +1786,7 @@ def get_event_deletion_requests(
 # REVIEW DELETION REQUEST
 # POST /events/admin/deletion-requests/{request_id}/review
 # =========================================================
+
 
 @router.post(
     "/admin/deletion-requests/{request_id}/review",
@@ -1832,9 +1817,7 @@ def review_event_deletion_request(
             )
 
         event = db.scalar(
-            select(Event)
-            .where(Event.id == request.event_id)
-            .with_for_update()
+            select(Event).where(Event.id == request.event_id).with_for_update()
         )
 
         if event is None:
@@ -1859,9 +1842,7 @@ def review_event_deletion_request(
         request.reviewed_at = datetime.now(timezone.utc)
 
         request.rejection_reason = (
-            data.rejection_reason.strip()
-            if data.status == "rejected"
-            else None
+            data.rejection_reason.strip() if data.status == "rejected" else None
         )
 
         db.commit()
@@ -1900,6 +1881,7 @@ def review_event_deletion_request(
 # CANCEL EVENT — SUPER ADMIN
 # POST /events/{event_id}/cancel
 # =========================================================
+
 
 @router.post("/{event_id}/cancel")
 def cancel_event(
@@ -1992,8 +1974,7 @@ def cancel_event(
 
         return {
             "message": (
-                "Event berhasil dibatalkan. "
-                "Riwayat pesanan tetap disimpan."
+                "Event berhasil dibatalkan. " "Riwayat pesanan tetap disimpan."
             ),
             "event_id": event.id,
             "is_cancelled": True,
@@ -2024,6 +2005,7 @@ def cancel_event(
 # GET /events/{event_id}
 # LETAKKAN DI BAGIAN PALING BAWAH
 # =========================================================
+
 
 @router.get(
     "/{event_id}",
