@@ -500,6 +500,10 @@ class EventDeletionRequestResponse(BaseModel):
     reviewer_name: Optional[str] = None
     rejection_reason: str | None = None
 
+    event_title: Optional[str] = None
+    event_date: Optional[Any] = None
+    event_location: Optional[str] = None
+
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -543,3 +547,22 @@ class AdminEventAccountCreate(BaseModel):
         min_length=8,
         max_length=128,
     )
+
+
+# =========================================================
+# SEE MY REQUESTS (ADD/UPDATE/DELETE EVENT or TICKET CLASS) APPROVAL STATUS
+# =========================================================
+
+
+class MyRequestItemResponse(BaseModel):
+    id: int
+    request_type: str  # "update" atau "deletion"
+    event_id: int
+    event_title: str
+    status: str  # "pending", "approved", "rejected"
+    proposed_data: Optional[dict[str, Any]] = None
+    reason: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    reviewer_name: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
+    created_at: datetime

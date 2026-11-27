@@ -37,6 +37,7 @@ from schemas import (
     EventDeletionRequestCreate,
     EventDeletionRequestResponse,
     EventDeletionRequestReview,
+    MyRequestItemResponse,
 )
 from routes.auth_routes import get_current_user
 
@@ -1765,6 +1766,7 @@ def get_event_deletion_requests(
         return db.scalars(
             select(EventDeletionRequest)
             .options(
+                joinedload(EventDeletionRequest.event),
                 joinedload(EventDeletionRequest.requested_by_user),
                 joinedload(EventDeletionRequest.reviewer),
             )
@@ -1998,6 +2000,71 @@ def cancel_event(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Event gagal dibatalkan.",
         )
+
+
+# =========================================================
+# SEE MY REQUESTS (ADD/UPDATE/DELETE EVENT or TICKET CLASS) APPROVAL STATUS
+# GET /events/my-requests
+# =========================================================
+@router.get("/my-requests", response_model=list[MyRequestItemResponse])
+def get_my_requests(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_event_admin),
+):
+    update_reqs = db.scalars(
+        select(EventUpdateRequest)
+        .options(
+            joinedload(EventUpdateRequest.event),
+            joinedload(EventUpdateRequest.reviewer),
+        )
+        .where(EventUpdateRequest.requested_by == current_user.id)
+    ).all()
+
+    deletion_reqs = db.scalars(
+        select(EventDeletionRequest)
+        .options(
+            joinedload(EventDeletionRequest.event),
+            joinedload(EventDeletionRequest.reviewer),
+        )
+        .where(EventDeletionRequest.requested_by == current_user.id)
+    ).all()
+
+    items: list[MyRequestItemResponse] = []
+
+    for req in update_reqs:
+        items.append(
+            MyRequestItemResponse(
+                id=req.id,
+                request_type="update",
+                event_id=req.event_id,
+                event_title=req.event.title if req.event else f"Event #{req.event_id}",
+                status=req.status,
+                proposed_data=req.proposed_data,
+                rejection_reason=req.rejection_reason,
+                reviewer_name=req.reviewer.name if req.reviewer else None,
+                reviewed_at=req.reviewed_at,
+                created_at=req.created_at,
+            )
+        )
+
+    for req in deletion_reqs:
+        items.append(
+            MyRequestItemResponse(
+                id=req.id,
+                request_type="deletion",
+                event_id=req.event_id,
+                event_title=req.event.title if req.event else f"Event #{req.event_id}",
+                status=req.status,
+                reason=req.reason,
+                rejection_reason=req.rejection_reason,
+                reviewer_name=req.reviewer.name if req.reviewer else None,
+                reviewed_at=req.reviewed_at,
+                created_at=req.created_at,
+            )
+        )
+
+    items.sort(key=lambda x: x.created_at, reverse=True)
+    return items
 
 
 # =========================================================
