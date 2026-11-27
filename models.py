@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlalchemy import (
     Column,
     Integer,
@@ -12,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship, synonym
 from sqlalchemy.sql import func
+import datetime
 
 from database import Base
 
@@ -651,6 +654,22 @@ class EventDeletionRequest(Base):
     @property
     def reviewer_name(self) -> str | None:
         return self.reviewer.name if self.reviewer else None
+
+    @property
+    def event_title(self) -> Optional[str]:
+        return self.event.title if self.event else None
+
+    @property
+    def event_date(self) -> Optional[datetime]:
+        if not self.event:
+            return None
+        return getattr(self.event, "event_date", None) or getattr(
+            self.event, "date", None
+        )
+
+    @property
+    def event_location(self) -> Optional[str]:
+        return getattr(self.event, "location", None) if self.event else None
 
 
 # =========================================================
