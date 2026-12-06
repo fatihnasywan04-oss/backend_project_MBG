@@ -1,4 +1,3 @@
-
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -18,7 +17,6 @@ from schemas import (
 from auth import hash_password
 from routes.auth_routes import get_current_user
 
-
 router = APIRouter(
     prefix="/admin",
     tags=["Admin"],
@@ -30,6 +28,7 @@ logger = logging.getLogger(__name__)
 # =========================================================
 # ADMIN ACCESS
 # =========================================================
+
 
 def require_admin(
     current_user: User = Depends(get_current_user),
@@ -67,6 +66,7 @@ def require_admin_or_event(
 # =========================================================
 # RESPONSE SCHEMAS
 # =========================================================
+
 
 class AdminOrderResponse(BaseModel):
     id: int
@@ -115,14 +115,13 @@ class AdminEventApplicationResponse(BaseModel):
 # DATABASE HELPERS
 # =========================================================
 
+
 def count_rows(
     db: Session,
     model,
     *conditions,
 ) -> int:
-    query = select(
-        func.count()
-    ).select_from(model)
+    query = select(func.count()).select_from(model)
 
     if conditions:
         query = query.where(*conditions)
@@ -144,9 +143,7 @@ def get_owned_event_ids_query(
     query = select(Event.id)
 
     if current_user.role == "admin_event":
-        query = query.where(
-            Event.created_by == current_user.id
-        )
+        query = query.where(Event.created_by == current_user.id)
 
     return query
 
@@ -161,11 +158,7 @@ def get_order_scope_conditions(
     if current_user.role == "admin":
         return []
 
-    return [
-        Order.event_id.in_(
-            get_owned_event_ids_query(current_user)
-        )
-    ]
+    return [Order.event_id.in_(get_owned_event_ids_query(current_user))]
 
 
 def get_payment_scope_conditions(
@@ -181,9 +174,7 @@ def get_payment_scope_conditions(
     return [
         Payment.order_id.in_(
             select(Order.id).where(
-                Order.event_id.in_(
-                    get_owned_event_ids_query(current_user)
-                )
+                Order.event_id.in_(get_owned_event_ids_query(current_user))
             )
         )
     ]
@@ -193,6 +184,7 @@ def get_payment_scope_conditions(
 # ADMIN EVENT APPLICATIONS
 # GET /admin/admin-event-applications
 # =========================================================
+
 
 @router.get(
     "/admin-event-applications",
@@ -210,11 +202,7 @@ def get_admin_event_applications(
     try:
         users = db.scalars(
             select(User)
-            .where(
-                User.admin_event_status.in_(
-                    ["pending", "approved", "rejected"]
-                )
-            )
+            .where(User.admin_event_status.in_(["pending", "approved", "rejected"]))
             .order_by(User.created_at.desc())
         ).all()
 
@@ -223,9 +211,7 @@ def get_admin_event_applications(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal mengambil pengajuan Admin Event."
-        )
+        logger.exception("Gagal mengambil pengajuan Admin Event.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -237,6 +223,7 @@ def get_admin_event_applications(
 # REVIEW ADMIN EVENT APPLICATION
 # POST /admin/admin-event-applications/{user_id}/review
 # =========================================================
+
 
 @router.post(
     "/admin-event-applications/{user_id}/review",
@@ -254,11 +241,7 @@ def review_admin_event_application(
     """
 
     try:
-        applicant = db.scalar(
-            select(User)
-            .where(User.id == user_id)
-            .with_for_update()
-        )
+        applicant = db.scalar(select(User).where(User.id == user_id).with_for_update())
 
         if applicant is None:
             raise HTTPException(
@@ -269,18 +252,14 @@ def review_admin_event_application(
         if applicant.admin_event_status != "pending":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "Pengajuan user ini tidak sedang "
-                    "menunggu persetujuan."
-                ),
+                detail=("Pengajuan user ini tidak sedang " "menunggu persetujuan."),
             )
 
         if applicant.role != "user":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "Hanya user biasa yang dapat "
-                    "disetujui menjadi Admin Event."
+                    "Hanya user biasa yang dapat " "disetujui menjadi Admin Event."
                 ),
             )
 
@@ -292,9 +271,7 @@ def review_admin_event_application(
 
         applicant.admin_event_status = data.status
         applicant.admin_event_reviewed_by = current_admin.id
-        applicant.admin_event_reviewed_at = datetime.now(
-            timezone.utc
-        )
+        applicant.admin_event_reviewed_at = datetime.now(timezone.utc)
 
         if data.status == "approved":
             applicant.role = "admin_event"
@@ -304,9 +281,7 @@ def review_admin_event_application(
             applicant.role = "user"
 
             rejection_reason = (
-                data.rejection_reason.strip()
-                if data.rejection_reason
-                else ""
+                data.rejection_reason.strip() if data.rejection_reason else ""
             )
 
             if not rejection_reason:
@@ -315,9 +290,7 @@ def review_admin_event_application(
                     detail="Alasan penolakan wajib diisi.",
                 )
 
-            applicant.admin_event_rejection_reason = (
-                rejection_reason
-            )
+            applicant.admin_event_rejection_reason = rejection_reason
 
         db.commit()
         db.refresh(applicant)
@@ -331,9 +304,7 @@ def review_admin_event_application(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal memproses pengajuan Admin Event."
-        )
+        logger.exception("Gagal memproses pengajuan Admin Event.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -345,6 +316,7 @@ def review_admin_event_application(
 # CREATE ADMIN EVENT ACCOUNT
 # POST /admin/admin-event-accounts
 # =========================================================
+
 
 @router.post(
     "/admin-event-accounts",
@@ -370,9 +342,7 @@ def create_admin_event_account(
             detail="Nama minimal 2 karakter.",
         )
 
-    existing_user = db.scalar(
-        select(User).where(User.email == email)
-    )
+    existing_user = db.scalar(select(User).where(User.email == email))
 
     if existing_user:
         raise HTTPException(
@@ -409,9 +379,7 @@ def create_admin_event_account(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Gagal membuat akun Admin Event."
-        )
+        logger.exception("Gagal membuat akun Admin Event.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -423,6 +391,7 @@ def create_admin_event_account(
 # ADMIN DASHBOARD
 # GET /admin/dashboard
 # =========================================================
+
 
 @router.get("/dashboard")
 def get_admin_dashboard(
@@ -441,9 +410,7 @@ def get_admin_dashboard(
         ]
 
         if not is_super_admin:
-            event_conditions.append(
-                Event.created_by == current_user.id
-            )
+            event_conditions.append(Event.created_by == current_user.id)
 
         total_events = count_rows(
             db,
@@ -470,9 +437,7 @@ def get_admin_dashboard(
         # ORDER STATISTICS
         # -------------------------------------------------
 
-        order_conditions = get_order_scope_conditions(
-            current_user
-        )
+        order_conditions = get_order_scope_conditions(current_user)
 
         total_orders = count_rows(
             db,
@@ -498,9 +463,7 @@ def get_admin_dashboard(
         # PAYMENT STATISTICS
         # -------------------------------------------------
 
-        payment_conditions = get_payment_scope_conditions(
-            current_user
-        )
+        payment_conditions = get_payment_scope_conditions(current_user)
 
         total_payments = count_rows(
             db,
@@ -527,17 +490,20 @@ def get_admin_dashboard(
         # Hanya pesanan dengan status paid.
         # -------------------------------------------------
 
-        tickets_sold = db.scalar(
-            select(
-                func.coalesce(
-                    func.sum(Order.quantity),
-                    0,
+        tickets_sold = (
+            db.scalar(
+                select(
+                    func.coalesce(
+                        func.sum(Order.quantity),
+                        0,
+                    )
+                ).where(
+                    *order_conditions,
+                    Order.status == "paid",
                 )
-            ).where(
-                *order_conditions,
-                Order.status == "paid",
             )
-        ) or 0
+            or 0
+        )
 
         # -------------------------------------------------
         # REVENUE
@@ -577,12 +543,10 @@ def get_admin_dashboard(
 
         # Jumlah pengajuan hanya ditampilkan untuk Super Admin.
         if is_super_admin:
-            response["pending_admin_event_applications"] = (
-                count_rows(
-                    db,
-                    User,
-                    User.admin_event_status == "pending",
-                )
+            response["pending_admin_event_applications"] = count_rows(
+                db,
+                User,
+                User.admin_event_status == "pending",
             )
 
         return response
@@ -590,19 +554,19 @@ def get_admin_dashboard(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Database error saat mengambil dashboard admin."
-        )
+        logger.exception("Database error saat mengambil dashboard admin.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Dashboard admin gagal dimuat.",
         )
 
+
 # =========================================================
 # GET ALL ORDERS
 # GET /admin/orders
 # =========================================================
+
 
 @router.get(
     "/orders",
@@ -636,36 +600,18 @@ def get_all_orders(
         )
 
         if current_user.role == "admin_event":
-            query = query.where(
-                Event.created_by == current_user.id
-            )
+            query = query.where(Event.created_by == current_user.id)
 
-        orders = db.scalars(
-            query.order_by(
-                Order.created_at.desc()
-            )
-        ).all()
+        orders = db.scalars(query.order_by(Order.created_at.desc())).all()
 
         return [
             {
                 "id": order.id,
                 "user_id": order.user_id,
                 "event_id": order.event_id,
-                "event_title": (
-                    order.event.title
-                    if order.event is not None
-                    else ""
-                ),
-                "customer_name": (
-                    order.user.name
-                    if order.user is not None
-                    else ""
-                ),
-                "customer_email": (
-                    order.user.email
-                    if order.user is not None
-                    else ""
-                ),
+                "event_title": (order.event.title if order.event is not None else ""),
+                "customer_name": (order.user.name if order.user is not None else ""),
+                "customer_email": (order.user.email if order.user is not None else ""),
                 "quantity": order.quantity,
                 "total_price": order.total_price,
                 "status": order.status,
@@ -677,9 +623,7 @@ def get_all_orders(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Database error saat mengambil pesanan."
-        )
+        logger.exception("Database error saat mengambil pesanan.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -691,6 +635,7 @@ def get_all_orders(
 # GET ALL PAYMENTS
 # GET /admin/payments
 # =========================================================
+
 
 @router.get(
     "/payments",
@@ -722,29 +667,15 @@ def get_all_payments(
                 Order.event_id == Event.id,
             )
             .options(
-                joinedload(
-                    Payment.order
-                ).joinedload(
-                    Order.user
-                ),
-                joinedload(
-                    Payment.order
-                ).joinedload(
-                    Order.event
-                ),
+                joinedload(Payment.order).joinedload(Order.user),
+                joinedload(Payment.order).joinedload(Order.event),
             )
         )
 
         if current_user.role == "admin_event":
-            query = query.where(
-                Event.created_by == current_user.id
-            )
+            query = query.where(Event.created_by == current_user.id)
 
-        payments = db.scalars(
-            query.order_by(
-                Payment.created_at.desc()
-            )
-        ).all()
+        payments = db.scalars(query.order_by(Payment.created_at.desc())).all()
 
         return [
             {
@@ -752,14 +683,12 @@ def get_all_payments(
                 "order_id": payment.order_id,
                 "customer_name": (
                     payment.order.user.name
-                    if payment.order
-                    and payment.order.user
+                    if payment.order and payment.order.user
                     else ""
                 ),
                 "event_title": (
                     payment.order.event.title
-                    if payment.order
-                    and payment.order.event
+                    if payment.order and payment.order.event
                     else ""
                 ),
                 "amount": payment.amount,
@@ -774,11 +703,138 @@ def get_all_payments(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Database error saat mengambil pembayaran."
-        )
+        logger.exception("Database error saat mengambil pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Daftar pembayaran gagal dimuat.",
+        )
+
+
+# =========================================================
+# GET EVENT REPORTS
+# GET /admin/reports/events
+# =========================================================
+
+
+@router.get("/reports/events")
+def get_admin_event_reports(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin_or_event),
+):
+    """
+    Laporan penjualan seluruh event (aktif maupun selesai).
+    Super Admin melihat semua event di platform.
+    Admin Event hanya melihat event miliknya sendiri.
+    """
+
+    try:
+        end_column = func.coalesce(Event.end_date, Event.event_date)
+
+        event_query = (
+            select(
+                Event,
+                User.name.label("creator_name"),
+                User.role.label("creator_role"),
+            )
+            .outerjoin(User, Event.created_by == User.id)
+            .where(Event.approval_status == "approved")
+        )
+
+        if current_user.role == "admin_event":
+            event_query = event_query.where(Event.created_by == current_user.id)
+
+        event_rows = db.execute(event_query.order_by(end_column.desc())).all()
+
+        if not event_rows:
+            return {
+                "total_events": 0,
+                "total_paid_orders": 0,
+                "total_tickets_sold": 0,
+                "total_sales": Decimal("0"),
+                "total_platform_fee": Decimal("0"),
+                "total_net_income": Decimal("0"),
+                "reports": [],
+            }
+
+        event_ids = [row.Event.id for row in event_rows]
+
+        # Hitung dari Order berstatus 'paid' agar nominal total_price tetap
+        # terbaca meskipun record Payment belum ter-join atau ter-update
+        sales_rows = db.execute(
+            select(
+                Order.event_id.label("event_id"),
+                func.count(Order.id).label("paid_order_count"),
+                func.coalesce(func.sum(Order.quantity), 0).label("tickets_sold"),
+                func.coalesce(func.sum(Order.total_price), Decimal("0")).label(
+                    "total_sales"
+                ),
+            )
+            .where(
+                Order.event_id.in_(event_ids),
+                Order.status == "paid",
+            )
+            .group_by(Order.event_id)
+        ).all()
+
+        sales_by_event = {row.event_id: row for row in sales_rows}
+
+        fee_rate = Decimal("0.05")
+        reports = []
+
+        total_paid_orders = 0
+        total_tickets_sold = 0
+        total_sales_all = Decimal("0")
+        total_fee_all = Decimal("0")
+        total_net_all = Decimal("0")
+
+        for row in event_rows:
+            event = row.Event
+            agg = sales_by_event.get(event.id)
+
+            paid_orders = int(agg.paid_order_count) if agg else 0
+            tickets_sold = int(agg.tickets_sold) if agg else 0
+            total_sales = Decimal(str(agg.total_sales)) if agg else Decimal("0")
+
+            platform_fee = (total_sales * fee_rate).quantize(Decimal("0.01"))
+            net_income = total_sales - platform_fee
+
+            total_paid_orders += paid_orders
+            total_tickets_sold += tickets_sold
+            total_sales_all += total_sales
+            total_fee_all += platform_fee
+            total_net_all += net_income
+
+            reports.append(
+                {
+                    "event_id": event.id,
+                    "event_name": event.title,
+                    "creator_id": event.created_by,
+                    "creator_name": row.creator_name or "Super Admin",
+                    "creator_role": row.creator_role or "admin",
+                    "end_date": event.end_date or event.event_date,
+                    "paid_order_count": paid_orders,
+                    "tickets_sold": tickets_sold,
+                    "total_sales": total_sales,
+                    "platform_fee": platform_fee,
+                    "net_income": net_income,
+                }
+            )
+
+        return {
+            "total_events": len(event_rows),
+            "total_paid_orders": total_paid_orders,
+            "total_tickets_sold": total_tickets_sold,
+            "total_sales": total_sales_all,
+            "total_platform_fee": total_fee_all,
+            "total_net_income": total_net_all,
+            "reports": reports,
+        }
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Database error saat memuat laporan event.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Laporan penjualan event gagal dimuat.",
         )
