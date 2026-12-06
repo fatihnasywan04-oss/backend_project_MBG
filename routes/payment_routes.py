@@ -1,4 +1,3 @@
-
 import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -16,10 +15,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Order, Payment, User
+from models import Event, Order, Payment, User
 from order_stock import restore_order_stock
 from routes.auth_routes import get_current_user
-
 
 router = APIRouter(
     prefix="/payments",
@@ -34,6 +32,7 @@ EXPIRATION_SECONDS = 60
 # ============================================================
 # SCHEMAS
 # ============================================================
+
 
 class PaymentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -74,9 +73,7 @@ class PaymentCreate(BaseModel):
         value = value.strip()
 
         if not value:
-            raise ValueError(
-                "Payment provider tidak boleh kosong."
-            )
+            raise ValueError("Payment provider tidak boleh kosong.")
 
         return value
 
@@ -99,20 +96,35 @@ class PaymentResponse(BaseModel):
 # AUTHORIZATION
 # ============================================================
 
+
 def require_user(current_user: User) -> None:
     if current_user.role != "user":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Fitur pembayaran hanya tersedia "
-                "untuk akun pengguna."
-            ),
+            detail=("Fitur pembayaran hanya tersedia " "untuk akun pengguna."),
         )
+
+
+def require_transaction_admin(current_user: User) -> None:
+    if current_user.role == "admin":
+        return
+
+    if (
+        current_user.role == "admin_event"
+        and current_user.admin_event_status == "approved"
+    ):
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Anda tidak memiliki akses untuk melihat data pembayaran.",
+    )
 
 
 # ============================================================
 # TIME HELPERS
 # ============================================================
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -153,23 +165,19 @@ def order_deadline(
     if created_at is None:
         return None
 
-    return created_at + timedelta(
-        seconds=EXPIRATION_SECONDS
-    )
+    return created_at + timedelta(seconds=EXPIRATION_SECONDS)
 
 
 def order_is_expired(order: Order) -> bool:
     deadline = order_deadline(order)
 
-    return (
-        deadline is not None
-        and utc_now() >= deadline
-    )
+    return deadline is not None and utc_now() >= deadline
 
 
 # ============================================================
 # RESPONSE HELPER
 # ============================================================
+
 
 def payment_to_response(
     payment: Payment,
@@ -190,6 +198,7 @@ def payment_to_response(
 # ============================================================
 # EXPIRE ORDER
 # ============================================================
+
 
 def fail_expired_order(
     db: Session,
@@ -234,6 +243,7 @@ def fail_expired_order(
 # DATABASE HELPERS
 # ============================================================
 
+
 def get_order_for_update(
     db: Session,
     order_id: int,
@@ -265,6 +275,7 @@ def get_payment_for_update(
 # POST /payments/
 # ============================================================
 
+
 @router.post(
     "/",
     response_model=PaymentResponse,
@@ -286,10 +297,7 @@ def create_payment(
             payload.order_id,
         )
 
-        if (
-            order is None
-            or order.user_id != current_user.id
-        ):
+        if order is None or order.user_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Pesanan tidak ditemukan.",
@@ -299,8 +307,7 @@ def create_payment(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    "Pesanan tidak dapat dibayar. "
-                    f"Status pesanan: {order.status}."
+                    "Pesanan tidak dapat dibayar. " f"Status pesanan: {order.status}."
                 ),
             )
 
@@ -325,20 +332,14 @@ def create_payment(
         if not order.stock_reserved:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "Stok tiket untuk pesanan ini "
-                    "tidak sedang direservasi."
-                ),
+                detail=("Stok tiket untuk pesanan ini " "tidak sedang direservasi."),
             )
 
         # Cegah nominal pembayaran yang tidak sesuai
         # dengan total harga pesanan.
         order_amount = Decimal(str(order.total_price))
 
-        if (
-            not order_amount.is_finite()
-            or order_amount < 0
-        ):
+        if not order_amount.is_finite() or order_amount < 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Total harga pesanan tidak valid.",
@@ -355,22 +356,16 @@ def create_payment(
         )
 
         if existing_payment is not None:
-            existing_payment.method = (
-                payload.payment_method
-            )
+            existing_payment.method = payload.payment_method
 
-            existing_payment.payment_provider = (
-                payload.payment_provider
-            )
+            existing_payment.payment_provider = payload.payment_provider
 
             existing_payment.amount = order_amount
 
             db.commit()
             db.refresh(existing_payment)
 
-            return payment_to_response(
-                existing_payment
-            )
+            return payment_to_response(existing_payment)
 
         payment = Payment(
             order_id=order.id,
@@ -393,9 +388,7 @@ def create_payment(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Database error saat membuat pembayaran."
-        )
+        logger.exception("Database error saat membuat pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -405,19 +398,19 @@ def create_payment(
     except Exception:
         db.rollback()
 
-        logger.exception(
-            "Kesalahan saat membuat pembayaran."
-        )
+        logger.exception("Kesalahan saat membuat pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Terjadi kesalahan saat membuat pembayaran.",
         )
 
+
 # ============================================================
 # CONFIRM PAYMENT
 # POST /payments/{payment_id}/confirm
 # ============================================================
+
 
 @router.post("/{payment_id}/confirm")
 def confirm_payment(
@@ -463,10 +456,7 @@ def confirm_payment(
         if order.user_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    "Anda tidak memiliki akses "
-                    "ke pembayaran ini."
-                ),
+                detail=("Anda tidak memiliki akses " "ke pembayaran ini."),
             )
 
         # Setelah order terkunci, kunci payment.
@@ -475,23 +465,14 @@ def confirm_payment(
             payment_id,
         )
 
-        if (
-            payment is None
-            or payment.order_id != order.id
-        ):
+        if payment is None or payment.order_id != order.id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=(
-                    "Pembayaran tidak ditemukan "
-                    "untuk pesanan ini."
-                ),
+                detail=("Pembayaran tidak ditemukan " "untuk pesanan ini."),
             )
 
         # Idempotensi: konfirmasi ulang tidak mengubah data.
-        if (
-            payment.status == "success"
-            and order.status == "paid"
-        ):
+        if payment.status == "success" and order.status == "paid":
             return {
                 "message": "Pembayaran sudah berhasil.",
                 "payment_id": payment.id,
@@ -513,8 +494,7 @@ def confirm_payment(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    "Pesanan tidak dapat dibayar. "
-                    f"Status pesanan: {order.status}."
+                    "Pesanan tidak dapat dibayar. " f"Status pesanan: {order.status}."
                 ),
             )
 
@@ -529,10 +509,7 @@ def confirm_payment(
 
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Waktu pembayaran habis. "
-                    "Pesanan telah dibatalkan."
-                ),
+                detail=("Waktu pembayaran habis. " "Pesanan telah dibatalkan."),
             )
 
         if not order.stock_reserved:
@@ -557,8 +534,7 @@ def confirm_payment(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "Nominal pembayaran tidak sesuai "
-                    "dengan total harga pesanan."
+                    "Nominal pembayaran tidak sesuai " "dengan total harga pesanan."
                 ),
             )
 
@@ -593,9 +569,7 @@ def confirm_payment(
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Database error saat mengonfirmasi pembayaran."
-        )
+        logger.exception("Database error saat mengonfirmasi pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -605,9 +579,7 @@ def confirm_payment(
     except Exception:
         db.rollback()
 
-        logger.exception(
-            "Kesalahan saat mengonfirmasi pembayaran."
-        )
+        logger.exception("Kesalahan saat mengonfirmasi pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -619,6 +591,7 @@ def confirm_payment(
 # GET MY PAYMENTS
 # GET /payments/my
 # ============================================================
+
 
 @router.get(
     "/my",
@@ -640,22 +613,15 @@ def get_my_payments(
             .where(
                 Order.user_id == current_user.id,
             )
-            .order_by(
-                Payment.id.desc()
-            )
+            .order_by(Payment.id.desc())
         ).all()
 
-        return [
-            payment_to_response(payment)
-            for payment in payments
-        ]
+        return [payment_to_response(payment) for payment in payments]
 
     except SQLAlchemyError:
         db.rollback()
 
-        logger.exception(
-            "Database error saat mengambil daftar pembayaran."
-        )
+        logger.exception("Database error saat mengambil daftar pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -665,11 +631,101 @@ def get_my_payments(
     except Exception:
         db.rollback()
 
-        logger.exception(
-            "Kesalahan saat mengambil daftar pembayaran."
-        )
+        logger.exception("Kesalahan saat mengambil daftar pembayaran.")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Terjadi kesalahan saat memuat daftar pembayaran.",
+        )
+
+
+@router.get(
+    "/admin/all",
+    response_model=list[PaymentResponse],
+)
+def get_all_payments_admin(
+    event_id: int | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_transaction_admin(current_user)
+
+    try:
+        query = (
+            select(Payment)
+            .join(Order, Payment.order_id == Order.id)
+            .join(Event, Order.event_id == Event.id)
+        )
+
+        if current_user.role == "admin_event":
+            query = query.where(Event.created_by == current_user.id)
+
+        if event_id is not None:
+            query = query.where(Order.event_id == event_id)
+
+        payments = db.scalars(query.order_by(Payment.id.desc())).all()
+
+        return [payment_to_response(payment) for payment in payments]
+
+    except HTTPException:
+        raise
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Database error saat mengambil data pembayaran admin.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Data pembayaran gagal dimuat.",
+        )
+
+
+@router.get(
+    "/{payment_id}",
+    response_model=PaymentResponse,
+)
+def get_payment_detail(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        query = (
+            select(Payment)
+            .join(Order, Payment.order_id == Order.id)
+            .join(Event, Order.event_id == Event.id)
+            .where(Payment.id == payment_id)
+        )
+
+        if current_user.role == "user":
+            query = query.where(Order.user_id == current_user.id)
+
+        elif current_user.role == "admin_event":
+            require_transaction_admin(current_user)
+            query = query.where(Event.created_by == current_user.id)
+
+        elif current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Anda tidak memiliki akses ke detail pembayaran.",
+            )
+
+        payment = db.scalar(query)
+
+        if payment is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pembayaran tidak ditemukan atau Anda tidak memiliki akses.",
+            )
+
+        return payment_to_response(payment)
+
+    except HTTPException:
+        raise
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Database error saat mengambil detail pembayaran.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Detail pembayaran gagal dimuat.",
         )
