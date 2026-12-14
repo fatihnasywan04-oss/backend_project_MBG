@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import (
@@ -91,6 +92,19 @@ class User(Base):
         nullable=False,
     )
 
+    is_partner = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        index=True,
+    )
+
+    partner_until = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     __table_args__ = (
         CheckConstraint(
             "role IN ('user', 'admin_event', 'admin')",
@@ -142,6 +156,21 @@ class User(Base):
         back_populates="requested_by_user",
         foreign_keys="EventDeletionRequest.requested_by",
     )
+
+    # Property to check if the user has an active partnership
+    @property
+    def has_active_partnership(self) -> bool:
+        if not self.is_partner:
+            return False
+        if self.partner_until is None:
+            return True
+        now = datetime.datetime.now(datetime.timezone.utc)
+        until = (
+            self.partner_until.replace(tzinfo=datetime.timezone.utc)
+            if self.partner_until.tzinfo is None
+            else self.partner_until
+        )
+        return until >= now
 
 
 # =========================================================
@@ -280,6 +309,13 @@ class Event(Base):
         nullable=True,
     )
 
+    applied_fee_rate = Column(
+        Numeric(5, 4),
+        nullable=False,
+        default=Decimal("0.0500"),
+        server_default="0.0500",
+    )
+
     # Alias kompatibilitas kode lama
     start_date = synonym("event_date")
 
@@ -305,6 +341,10 @@ class Event(Base):
             )
             """,
             name="check_event_approval_status_valid",
+        ),
+        CheckConstraint(
+            "applied_fee_rate >= 0 AND applied_fee_rate <= 1",
+            name="check_event_applied_fee_rate_valid",
         ),
     )
 
