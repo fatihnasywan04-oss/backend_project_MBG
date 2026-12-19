@@ -13,6 +13,7 @@ from models import Event, Order, Payment, User
 from schemas import (
     AdminEventApplicationReview,
     AdminEventAccountCreate,
+    AdminEventPartnershipUpdate,
 )
 from auth import hash_password
 from routes.auth_routes import get_current_user
@@ -106,6 +107,9 @@ class AdminEventApplicationResponse(BaseModel):
     admin_event_reviewed_by: int | None = None
     admin_event_reviewed_at: datetime | None = None
     admin_event_rejection_reason: str | None = None
+    is_partner: bool = False
+    partner_until: datetime | None = None
+    has_active_partnership: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -132,14 +136,6 @@ def count_rows(
 def get_owned_event_ids_query(
     current_user: User,
 ):
-    """
-    Mengambil ID event milik Admin Event.
-
-    Tidak memfilter approval_status, is_cancelled,
-    atau is_deleted agar riwayat transaksi tetap
-    terhubung dengan pemilik event.
-    """
-
     query = select(Event.id)
 
     if current_user.role == "admin_event":
@@ -151,10 +147,6 @@ def get_owned_event_ids_query(
 def get_order_scope_conditions(
     current_user: User,
 ):
-    """
-    Membatasi data pesanan berdasarkan kepemilikan event.
-    """
-
     if current_user.role == "admin":
         return []
 
@@ -164,10 +156,6 @@ def get_order_scope_conditions(
 def get_payment_scope_conditions(
     current_user: User,
 ):
-    """
-    Membatasi data pembayaran berdasarkan kepemilikan event.
-    """
-
     if current_user.role == "admin":
         return []
 
@@ -194,11 +182,6 @@ def get_admin_event_applications(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """
-    Melihat seluruh pengajuan akun Admin Event.
-    Hanya Super Admin.
-    """
-
     try:
         users = db.scalars(
             select(User)
@@ -235,11 +218,6 @@ def review_admin_event_application(
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_admin),
 ):
-    """
-    Menyetujui atau menolak pengajuan Admin Event.
-    Hanya Super Admin.
-    """
-
     try:
         applicant = db.scalar(select(User).where(User.id == user_id).with_for_update())
 
@@ -252,15 +230,13 @@ def review_admin_event_application(
         if applicant.admin_event_status != "pending":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=("Pengajuan user ini tidak sedang " "menunggu persetujuan."),
+                detail="Pengajuan user ini tidak sedang menunggu persetujuan.",
             )
 
         if applicant.role != "user":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "Hanya user biasa yang dapat " "disetujui menjadi Admin Event."
-                ),
+                detail="Hanya user biasa yang dapat disetujui menjadi Admin Event.",
             )
 
         if data.status not in ["approved", "rejected"]:
@@ -328,11 +304,6 @@ def create_admin_event_account(
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_admin),
 ):
-    """
-    Super Admin membuat akun Admin Event secara langsung.
-    Akun langsung aktif tanpa proses pengajuan.
-    """
-
     name = data.name.strip()
     email = str(data.email).strip().lower()
 
@@ -388,6 +359,92 @@ def create_admin_event_account(
 
 
 # =========================================================
+# UPDATE PARTNERSHIP STATUS (2.5% CUSTOM FEE)
+# PATCH /admin/admin-events/{user_id}/partnership
+# =========================================================
+
+
+@router.patch(
+    "/admin-events/{user_id}/partnership",
+    response_model=AdminEventApplicationResponse,
+)
+def update_admin_event_partnership(
+    user_id: int,
+    data: AdminEventPartnershipUpdate,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_admin),
+):
+    """
+    Mengaktifkan atau menonaktifkan paket kemitraan (tarif khusus 2.5%)
+    untuk akun Admin Event yang sudah disetujui.
+    """
+    try:
+        target_user = db.scalar(
+            select(User).where(User.id == user_id).with_for_update()
+        )
+
+        if target_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Akun Admin Event tidak ditemukan.",
+            )
+
+        if (
+            target_user.role != "admin_event"
+            or target_user.admin_event_status != "approved"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Paket kemitraan hanya berlaku untuk Admin Event yang sudah disetujui.",
+            )
+
+        target_user.is_partner = data.is_partner
+
+        if data.is_partner:
+            if data.partner_until is not None:
+                until = (
+                    data.partner_until.replace(tzinfo=timezone.utc)
+                    if data.partner_until.tzinfo is None
+                    else data.partner_until
+                )
+                target_user.partner_until = until
+            else:
+                target_user.partner_until = None
+        else:
+            target_user.partner_until = None
+
+        db.commit()
+        db.refresh(target_user)
+
+        logger.info(
+            "Status kemitraan diperbarui: user_id=%s, is_partner=%s, partner_until=%s, by_admin=%s",
+            target_user.id,
+            target_user.is_partner,
+            target_user.partner_until,
+            current_admin.id,
+        )
+
+        return target_user
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        logger.exception(
+            "Gagal memperbarui kemitraan Admin Event: user_id=%s",
+            user_id,
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Status kemitraan gagal diperbarui.",
+        )
+
+
+# =========================================================
 # ADMIN DASHBOARD
 # GET /admin/dashboard
 # =========================================================
@@ -400,10 +457,6 @@ def get_admin_dashboard(
 ):
     try:
         is_super_admin = current_user.role == "admin"
-
-        # -------------------------------------------------
-        # EVENT STATISTICS
-        # -------------------------------------------------
 
         event_conditions = [
             Event.is_deleted.is_(False),
@@ -418,11 +471,6 @@ def get_admin_dashboard(
             *event_conditions,
         )
 
-        # -------------------------------------------------
-        # USER STATISTICS
-        # Hanya Super Admin yang mendapatkan jumlah user.
-        # -------------------------------------------------
-
         total_users = (
             count_rows(
                 db,
@@ -432,10 +480,6 @@ def get_admin_dashboard(
             if is_super_admin
             else 0
         )
-
-        # -------------------------------------------------
-        # ORDER STATISTICS
-        # -------------------------------------------------
 
         order_conditions = get_order_scope_conditions(current_user)
 
@@ -459,10 +503,6 @@ def get_admin_dashboard(
             Order.status == "paid",
         )
 
-        # -------------------------------------------------
-        # PAYMENT STATISTICS
-        # -------------------------------------------------
-
         payment_conditions = get_payment_scope_conditions(current_user)
 
         total_payments = count_rows(
@@ -485,11 +525,6 @@ def get_admin_dashboard(
             Payment.status == "success",
         )
 
-        # -------------------------------------------------
-        # TICKETS SOLD
-        # Hanya pesanan dengan status paid.
-        # -------------------------------------------------
-
         tickets_sold = (
             db.scalar(
                 select(
@@ -504,11 +539,6 @@ def get_admin_dashboard(
             )
             or 0
         )
-
-        # -------------------------------------------------
-        # REVENUE
-        # Pembayaran sukses dari pesanan yang sudah paid.
-        # -------------------------------------------------
 
         revenue = db.scalar(
             select(
@@ -541,12 +571,20 @@ def get_admin_dashboard(
             "revenue": revenue,
         }
 
-        # Jumlah pengajuan hanya ditampilkan untuk Super Admin.
         if is_super_admin:
             response["pending_admin_event_applications"] = count_rows(
                 db,
                 User,
                 User.admin_event_status == "pending",
+            )
+        else:
+            response["is_partner"] = current_user.is_partner
+            response["partner_until"] = current_user.partner_until
+            response["has_active_partnership"] = current_user.has_active_partnership
+            response["active_fee_rate"] = (
+                Decimal("0.0250")
+                if current_user.has_active_partnership
+                else Decimal("0.0500")
             )
 
         return response
@@ -576,16 +614,6 @@ def get_all_orders(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin_or_event),
 ):
-    """
-    Super Admin melihat seluruh pesanan.
-
-    Admin Event hanya melihat pesanan dari event
-    yang dibuat oleh akun tersebut.
-
-    Pesanan tetap ditampilkan meskipun event sudah
-    dibatalkan atau dihapus secara soft-delete.
-    """
-
     try:
         query = (
             select(Order)
@@ -645,16 +673,6 @@ def get_all_payments(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin_or_event),
 ):
-    """
-    Super Admin melihat seluruh pembayaran.
-
-    Admin Event hanya melihat pembayaran dari pesanan
-    event miliknya sendiri.
-
-    Riwayat pembayaran tidak difilter berdasarkan
-    status event agar riwayat transaksi tetap tersedia.
-    """
-
     try:
         query = (
             select(Payment)
@@ -722,12 +740,6 @@ def get_admin_event_reports(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin_or_event),
 ):
-    """
-    Laporan penjualan seluruh event (aktif maupun selesai).
-    Super Admin melihat semua event di platform.
-    Admin Event hanya melihat event miliknya sendiri.
-    """
-
     try:
         end_column = func.coalesce(Event.end_date, Event.event_date)
 
@@ -759,8 +771,6 @@ def get_admin_event_reports(
 
         event_ids = [row.Event.id for row in event_rows]
 
-        # Hitung dari Order berstatus 'paid' agar nominal total_price tetap
-        # terbaca meskipun record Payment belum ter-join atau ter-update
         sales_rows = db.execute(
             select(
                 Order.event_id.label("event_id"),
@@ -779,7 +789,6 @@ def get_admin_event_reports(
 
         sales_by_event = {row.event_id: row for row in sales_rows}
 
-        fee_rate = Decimal("0.05")
         reports = []
 
         total_paid_orders = 0
@@ -796,7 +805,13 @@ def get_admin_event_reports(
             tickets_sold = int(agg.tickets_sold) if agg else 0
             total_sales = Decimal(str(agg.total_sales)) if agg else Decimal("0")
 
-            platform_fee = (total_sales * fee_rate).quantize(Decimal("0.01"))
+            event_fee_rate = (
+                Decimal(str(event.applied_fee_rate))
+                if event.applied_fee_rate is not None
+                else Decimal("0.0500")
+            )
+
+            platform_fee = (total_sales * event_fee_rate).quantize(Decimal("0.01"))
             net_income = total_sales - platform_fee
 
             total_paid_orders += paid_orders
@@ -816,6 +831,7 @@ def get_admin_event_reports(
                     "paid_order_count": paid_orders,
                     "tickets_sold": tickets_sold,
                     "total_sales": total_sales,
+                    "applied_fee_rate": event_fee_rate,
                     "platform_fee": platform_fee,
                     "net_income": net_income,
                 }
