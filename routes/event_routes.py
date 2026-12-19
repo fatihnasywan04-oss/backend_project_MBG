@@ -717,6 +717,15 @@ def review_event(
                 detail="Event ini tidak sedang menunggu persetujuan.",
             )
 
+        # event.approval_status = data.status
+        # event.approval_reviewed_by = current_admin.id
+        # event.approval_reviewed_at = datetime.now(timezone.utc)
+
+        # if data.status == "rejected":
+        #     event.approval_rejection_reason = data.rejection_reason.strip()
+        # else:
+        #     event.approval_rejection_reason = None
+
         event.approval_status = data.status
         event.approval_reviewed_by = current_admin.id
         event.approval_reviewed_at = datetime.now(timezone.utc)
@@ -725,6 +734,12 @@ def review_event(
             event.approval_rejection_reason = data.rejection_reason.strip()
         else:
             event.approval_rejection_reason = None
+            creator = db.scalar(select(User).where(User.id == event.created_by))
+            event.applied_fee_rate = (
+                Decimal("0.0250")
+                if creator and creator.has_active_partnership
+                else Decimal("0.0500")
+            )
 
         db.commit()
         db.refresh(event)
@@ -1406,13 +1421,28 @@ def review_new_event(
                 ),
             )
 
+        # event.approval_status = data.status
+        # event.approval_reviewed_by = current_admin.id
+        # event.approval_reviewed_at = datetime.now(timezone.utc)
+
+        # event.approval_rejection_reason = (
+        #     data.rejection_reason.strip() if data.status == "rejected" else None
+        # )
+
         event.approval_status = data.status
         event.approval_reviewed_by = current_admin.id
         event.approval_reviewed_at = datetime.now(timezone.utc)
 
-        event.approval_rejection_reason = (
-            data.rejection_reason.strip() if data.status == "rejected" else None
-        )
+        if data.status == "rejected":
+            event.approval_rejection_reason = data.rejection_reason.strip()
+        else:
+            event.approval_rejection_reason = None
+            creator = db.scalar(select(User).where(User.id == event.created_by))
+            event.applied_fee_rate = (
+                Decimal("0.0250")
+                if creator and creator.has_active_partnership
+                else Decimal("0.0500")
+            )
 
         db.commit()
         db.refresh(event)
